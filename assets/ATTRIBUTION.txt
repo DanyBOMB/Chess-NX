@@ -1,0 +1,18 @@
+Chessboard and chess-piece artwork
+
+The board and standard chess-piece images in this directory are from the
+Green Chess image downloads:
+https://greenchess.net/info.php?item=downloads
+
+The board artwork is by Uray M. Janos (Green Chess). The standard chess
+pieces are based on images from Wikipedia's Chess article and were slightly
+modified for Green Chess.
+
+Green Chess permits copying, redistribution, and modification of these images
+under the Creative Commons Attribution-ShareAlike 3.0 Unported license
+(CC BY-SA 3.0):
+https://creativecommons.org/licenses/by-sa/3.0/
+
+The images are included without modification in Chess NX. This attribution
+applies to the board and piece artwork only; it does not license the separate
+Chess NX logo, application icon, or audio files.

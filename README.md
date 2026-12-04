@@ -78,7 +78,7 @@ Any future integration with external chess services will be subject to their res
 
 ## License
 
-No license lol.
+There is MIT license except for the piece assets wich are Third Party License because they are from GreenChess 
 
 ---
 

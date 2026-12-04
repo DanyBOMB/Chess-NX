@@ -64,7 +64,7 @@ Chess NX is an ongoing independent development project.
 
 The current version focuses on establishing the core offline chess experience. Bugs, incomplete features and compatibility issues may still be present.
 
-Not all features have been tested on physical Nintendo Switch hardware.
+This application has been tested on a Nintendo Switch hardware and works pretty good.
 
 ## Disclaimer
 

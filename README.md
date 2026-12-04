@@ -46,7 +46,7 @@ cmake --build build-switch
 ```
 
 The resulting `build-switch/chess-nx.nro` bundles the game assets in RomFS.
-`assets/icon.jpg` is a 256×256 Sphaira-compatible copy of the supplied
+`assets/icon.jpg` is a 256 x 256 Sphaira-compatible copy of the supplied
 `assets/icon.png`; the original PNG is preserved. The JPEG is embedded in the
 NRO application-icon section, separately from the in-game Chess NX logo.
 Use the D-pad or left stick to move, A to select, B to cancel or return to the
@@ -123,23 +123,23 @@ guide pages; B returns to the main menu.
 
 ```text
 ChessSkins/
-└── CoolSkins1/
-    ├── board.png
-    ├── Audio/
-    │   ├── capture.wav
-    │   ├── castle.wav
-    │   ├── game-end.wav
-    │   ├── game-start.wav
-    │   ├── move-check.wav
-    │   ├── move-self.wav
-    │   ├── notify.wav
-    │   └── promote.wav
-    └── Pieces/
-        ├── bb.png  bq.png  bk.png  bp.png  bn.png  br.png
-        └── wb.png  wq.png  wk.png  wp.png  wn.png  wr.png
+`-- CoolSkins1/
+    |-- board.png
+    |-- Audio/
+    |   |-- capture.wav
+    |   |-- castle.wav
+    |   |-- game-end.wav
+    |   |-- game-start.wav
+    |   |-- move-check.wav
+    |   |-- move-self.wav
+    |   |-- notify.wav
+    |   `-- promote.wav
+    `-- Pieces/
+        |-- bb.png  bq.png  bk.png  bp.png  bn.png  br.png
+        `-- wb.png  wq.png  wk.png  wp.png  wn.png  wr.png
 ```
 
-Use PNG images at exactly 1600×1600 for `board.png` and 300×300 for each
+Use PNG images at exactly 1600 x 1600 for `board.png` and 300 x 300 for each
 piece. Audio must be WAV. Missing, invalid, oversized, or incorrectly sized
 image files are reported and fall back individually to the built-in assets;
 missing or invalid audio files are silent and never fall back to built-in

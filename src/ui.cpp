@@ -309,7 +309,7 @@ void ChessUI::drawMenu(int selected, const std::string& notice,
     drawText("D-PAD / LEFT STICK  MOVE     A  SELECT     PLUS  QUIT",
              256, 680, 1, MutedText);
     if (!notice.empty()) {
-        drawText(notice, 120, 640, 1, Accent);
+        drawText(displayPackName(notice, 96), 120, 640, 1, Accent);
     }
     SDL_RenderPresent(renderer_);
 }
@@ -322,7 +322,8 @@ void ChessUI::drawLichessMenu(const std::vector<std::string>& options,
                            Background.a);
     SDL_RenderClear(renderer_);
     drawText("LICHESS.ORG  /  BOARD API", 56, 32, 3, Accent);
-    drawText(account.empty() ? "NOT CONNECTED" : "ACCOUNT  " + account,
+    drawText(account.empty() ? "NOT CONNECTED"
+                             : "ACCOUNT  " + displayPackName(account, 38),
              58, 90, 2, account.empty() ? MutedText : WhiteText);
 
     const int rowHeight = options.size() > 7 ? 48 : 56;
@@ -346,15 +347,50 @@ void ChessUI::drawLichessMenu(const std::vector<std::string>& options,
     const SDL_Rect detailPanel{58, 604, 1164, 56};
     fillRect(detailPanel, PanelRaised);
     std::string detailText = detail;
-    if (detailText.size() > 112) detailText = detailText.substr(0, 112);
+    if (detailText.size() > 95) detailText = displayPackName(detailText, 95);
     drawText(detailText, 78, 618, 1, WhiteText);
     drawText("D-PAD / STICK SELECT   A CONFIRM   B BACK",
              58, 678, 1, MutedText);
     if (!notice.empty()) {
         std::string noticeText = notice;
-        if (noticeText.size() > 112) noticeText = noticeText.substr(0, 112);
+        if (noticeText.size() > 95) noticeText = displayPackName(noticeText, 95);
         drawText(noticeText, 58, 570, 1, CaptureColor);
     }
+    SDL_RenderPresent(renderer_);
+}
+
+void ChessUI::drawLichessTokenLogin(bool tokenEntered, bool validating,
+                                    const std::string& status) {
+    SDL_SetRenderDrawColor(renderer_, Background.r, Background.g, Background.b,
+                           Background.a);
+    SDL_RenderClear(renderer_);
+    drawText("LICHESS ACCOUNT", 64, 52, 3, Accent);
+    drawText("Connect using a personal API token.", 78, 132, 2, WhiteText);
+    drawText("Generate it on another device at:", 78, 184, 1, MutedText);
+    drawText("HTTPS://LICHESS.ORG/ACCOUNT/OAUTH/TOKEN", 78, 216, 2, Accent);
+    drawText("Select the board:play permission.", 78, 270, 1, MutedText);
+    drawText("Your password is never requested here.", 78, 298, 1, MutedText);
+
+    const SDL_Rect tokenPanel{78, 356, 1124, 88};
+    fillRect(tokenPanel, PanelRaised);
+    outlineRect(tokenPanel, validating ? MutedText : Accent, 2);
+    drawText("API TOKEN:", tokenPanel.x + 24, tokenPanel.y + 18, 2,
+             MutedText);
+    drawText(tokenEntered ? "TOKEN ENTERED - HIDDEN" : "ENTER OR PASTE TOKEN",
+             tokenPanel.x + 226, tokenPanel.y + 24, 2, WhiteText);
+
+    const SDL_Rect connectButton{78, 480, 530, 70};
+    const SDL_Rect backButton{630, 480, 572, 70};
+    fillRect(connectButton, validating ? Panel : PanelRaised);
+    fillRect(backButton, Panel);
+    drawText(validating ? "VALIDATING..." : "A  CONNECT",
+             connectButton.x + 28, connectButton.y + 22, 2,
+             validating ? MutedText : Accent);
+    drawText("B  BACK", backButton.x + 28, backButton.y + 22, 2, WhiteText);
+    drawText(status, 78, 590, 1, validating ? Accent : CaptureColor);
+    drawText("TOKEN IS SENT DIRECTLY TO LICHESS.ORG ONLY.", 78, 642, 1,
+             MutedText);
+    drawText("TOKENS ARE SAVED LOCALLY AS PLAIN TEXT.", 78, 670, 1, MutedText);
     SDL_RenderPresent(renderer_);
 }
 
@@ -517,7 +553,8 @@ void ChessUI::drawTexturePacks(const std::vector<TexturePack>& packs,
     }
 
     if (!notice.empty()) {
-        drawText(notice, 48, 632, textScale, CaptureColor);
+        drawText(displayPackName(notice, 95), 48, 632, textScale,
+                 CaptureColor);
     }
     drawText("UP/DOWN SELECT PACK   A ACTIVATE/DEACTIVATE   B BACK",
              48, 664, textScale, MutedText);
@@ -661,9 +698,10 @@ void ChessUI::drawGame(const chess::Position& position, int cursor, int selected
         ? chess::Color::Black : chess::Color::White;
     drawPiece({chess::PieceType::King, opponentColor},
               SDL_Rect{746, 147, 62, 62});
-    drawText(view.opponent.empty() ? "BOT" : view.opponent,
+    drawText(view.opponent.empty() ? "BOT"
+                                   : displayPackName(view.opponent, 34),
              824, 155, 2, WhiteText);
-    drawText(view.online ? view.opponentInfo
+    drawText(view.online ? displayPackName(view.opponentInfo, 34)
                          : std::string(difficultyName(difficulty)) + " DIFFICULTY",
              824, 185, 1, MutedText);
 
@@ -672,7 +710,7 @@ void ChessUI::drawGame(const chess::Position& position, int cursor, int selected
     const std::string turn = botThinking
         ? "BOT THINKING..."
         : status.message;
-    drawText(turn, 760, 262, 2,
+    drawText(displayPackName(turn, 36), 760, 262, 2,
              status.inCheck ? CaptureColor : WhiteText);
     if (status.inCheck) drawText("CHECK!", 760, 307, 2, CaptureColor);
     if (!lastMove.empty()) {
@@ -684,9 +722,11 @@ void ChessUI::drawGame(const chess::Position& position, int cursor, int selected
 
     drawPiece({chess::PieceType::King, playerColor},
               SDL_Rect{746, 469, 62, 62});
-    drawText(view.player.empty() ? "YOU  /  WHITE" : view.player,
+    drawText(view.player.empty() ? "YOU  /  WHITE"
+                                 : displayPackName(view.player, 34),
              824, 476, 2, WhiteText);
-    drawText(view.online ? view.playerInfo : "USE A TO SELECT A PIECE",
+    drawText(view.online ? displayPackName(view.playerInfo, 34)
+                         : "USE A TO SELECT A PIECE",
              824, 508, 1, MutedText);
 
     drawText("D-PAD / STICK  MOVE", 742, 558, 1, MutedText);
@@ -734,6 +774,7 @@ void ChessUI::drawGame(const chess::Position& position, int cursor, int selected
 
 void ChessUI::drawText(const std::string& text, int x, int y, int scale,
                        SDL_Color color) {
+    scale = std::max(2, scale);
     SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
     int cursorX = x;
     for (char raw : text) {
@@ -741,6 +782,10 @@ void ChessUI::drawText(const std::string& text, int x, int y, int scale,
             cursorX = x;
             y += 9 * scale;
             continue;
+        }
+        if (cursorX + 5 * scale > ScreenWidth ||
+            y + 7 * scale > ScreenHeight) {
+            break;
         }
         const unsigned char code = static_cast<unsigned char>(raw);
         const char value = code >= 'a' && code <= 'z'

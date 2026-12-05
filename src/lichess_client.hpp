@@ -13,7 +13,6 @@
 namespace lichess {
 
 enum class TimeControl { Rapid, Classical, Correspondence };
-constexpr const char* OAuthClientId = "com.danybomb.chessnx";
 
 struct Challenge {
     std::string id;
@@ -45,7 +44,8 @@ struct Event {
 
 class LichessClient {
 public:
-    explicit LichessClient(std::string tokenPath);
+    explicit LichessClient(std::string tokenPath,
+                           std::string apiRoot = "https://lichess.org");
     ~LichessClient();
 
     LichessClient(const LichessClient&) = delete;
@@ -53,14 +53,14 @@ public:
 
     bool initialize(std::string& error);
     void shutdown();
-    bool exchangeAuthorizationCode(const std::string& code,
-                                   const std::string& verifier,
-                                   const std::string& redirectUri,
-                                   std::string& error);
+    bool connectWithPersonalToken(const std::string& token,
+                                  std::string& error);
+    void cancelTokenValidation();
     void logout();
     void update();
 
     bool authenticated() const;
+    bool tokenValidationPending() const;
     bool searching() const;
     const std::string& username() const;
     const std::vector<Challenge>& incomingChallenges() const;
@@ -96,7 +96,7 @@ private:
     void applyEvent(const JsonValue& value, const std::string& raw,
                     StreamKind kind);
     bool saveToken(const std::string& token, std::string& error) const;
-    void clearTokenFile() const;
+    bool clearTokenFile() const;
     void clearStreams();
     void setRateLimit();
 
@@ -104,8 +104,11 @@ private:
                                      std::size_t count, void* context);
 
     std::string tokenPath_;
+    std::string apiRoot_;
     std::string token_;
     std::string username_;
+    bool tokenValidated_ = false;
+    bool tokenValidationPending_ = false;
     std::string activeGameId_;
     std::vector<Challenge> incomingChallenges_;
     std::vector<Event> events_;

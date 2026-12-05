@@ -32,6 +32,8 @@ public:
                          const std::string& account,
                          const std::string& detail,
                          const std::string& notice = {});
+    void drawLichessTokenLogin(bool tokenEntered, bool validating,
+                               const std::string& status);
     void drawTexturePacks(const std::vector<TexturePack>& packs, int selected,
                           int page, const std::string& activePack,
                           const std::string& textureDirectory,

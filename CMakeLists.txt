@@ -40,7 +40,6 @@ add_library(chess_frontend
     src/texture_packs.cpp
     src/lichess_json.cpp
     src/lichess_client.cpp
-    src/lichess_oauth.cpp
 )
 target_include_directories(chess_frontend PUBLIC src)
 target_link_libraries(chess_frontend PUBLIC
@@ -113,4 +112,15 @@ else()
     add_executable(chess-lichess-tests tests/lichess_tests.cpp)
     target_link_libraries(chess-lichess-tests PRIVATE chess_frontend)
     add_test(NAME lichess-protocol-parsing COMMAND chess-lichess-tests)
+
+    add_executable(chess-token-tests tests/lichess_token_tests.cpp)
+    target_link_libraries(chess-token-tests PRIVATE chess_frontend)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME lichess-personal-token
+                 COMMAND "${Python3_EXECUTABLE}"
+                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/lichess_token_harness.py"
+                         "$<TARGET_FILE:chess-token-tests>")
+    endif()
+
 endif()

@@ -77,13 +77,31 @@ regressions, along with graphical asset, input, and audio smoke tests.
 
 ## Lichess online play
 
-Chess NX uses the official Lichess Board API. Select **Play online
-(Lichess.org)**, then **Login with Lichess**. The app opens the system browser
-on desktop or the Switch web applet, requests the `board:play` permission using
-OAuth 2.0 Authorization Code with PKCE, and returns to Chess NX after
-authorization. Each player signs in with their own Lichess account. The app
-does not use browser automation, scrape the Lichess website, or use an
-embedded client secret.
+Chess NX is an unofficial third-party application and is not affiliated with,
+endorsed by, or sponsored by Lichess. It connects directly to the official
+Lichess API and does not ask for your Lichess password.
+
+To connect an account:
+
+1. On a phone or PC, open the official [Lichess personal API token
+   settings](https://lichess.org/account/oauth/token) and sign in to Lichess.
+2. Create a token with the **Board API (`board:play`)** permission only. This
+   permission covers Chess NX's Board API matchmaking, challenges, game
+   streams, moves, draw actions, and resignation. Do not grant unrelated or
+   administrative permissions. Creating a challenge also accepts
+   `challenge:write`, but `board:play` is sufficient for the features Chess NX
+   uses.
+3. In Chess NX, choose **Play online (Lichess.org)** → **Connect to Lichess**,
+   enter or paste the token, and select **Connect**. The app validates it
+   directly with `GET https://lichess.org/api/account` and shows the returned
+   username when accepted.
+
+The account endpoint verifies the token and retrieves your identity; it does
+not report all granted scopes. A token can validate successfully but still be
+denied by a Board API action if `board:play` was not granted. Chess NX reports
+permission errors from those requests; recreate the token with the required
+scope if needed. A 401 indicates an invalid or expired token, 403 indicates
+access/permission denial, and 429 is rate limited.
 
 After login, **Account** refreshes the profile; **Quick Match** offers Rapid
 10+0, Classical 30+0, and one-day Correspondence; **Challenge a Friend** sends
@@ -103,13 +121,14 @@ seeks may remain visible there until Lichess matches or otherwise clears them.
 Direct challenges use Rapid 10+0 in this version. Blitz matchmaking is not
 offered.
 
-The OAuth access token is stored as a plaintext local file so the app can
-restore the session: `sdmc:/switch/ChessNX/lichess_token.txt` on Switch, or in
-the desktop SDL preferences directory. Logging out revokes the token through
-Lichess and removes the local file. Protect access to the console SD card and
-desktop user account accordingly. No physical Switch, real Lichess account, or
-live match has been used to validate runtime behavior; only compilation and
-local tests have been performed.
+The personal token is stored locally as plaintext so the app can restore the
+session: `sdmc:/switch/ChessNX/lichess_token.txt` on Switch, or in the desktop
+SDL preferences directory. The Switch SD-card filesystem does not provide
+application-level encryption; protect the SD card and do not share it. Never
+include your token in screenshots, logs, or support reports. **Disconnect
+Account** revokes the token through Lichess and removes the local file. No
+physical Switch or real Lichess account was available for end-to-end testing;
+mocked token validation and local builds/tests do not replace that check.
 
 ## Custom texture packs
 

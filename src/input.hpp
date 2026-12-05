@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 
 enum class InputAction {
@@ -19,7 +20,8 @@ enum class InputAction {
 
 bool initializeInput();
 InputAction pollInput();
-void beginTextInput();
+void beginTextInput(std::size_t maxBytes = 64);
 void endTextInput();
 const std::string& textInputValue();
+std::string takeTextInputValue();
 void shutdownInput();

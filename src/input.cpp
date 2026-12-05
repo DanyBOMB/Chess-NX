@@ -12,7 +12,14 @@ SDL_Joystick* joystick = nullptr;
 InputAction lastStickAction = InputAction::None;
 Uint32 lastStickRepeat = 0;
 bool textInputActive = false;
+std::size_t textInputMaxBytes = 64;
 std::string textInput;
+
+void clearText() {
+    volatile char* bytes = textInput.empty() ? nullptr : &textInput[0];
+    for (std::size_t i = 0; i < textInput.size(); ++i) bytes[i] = '\0';
+    textInput.clear();
+}
 
 void removeLastUtf8Codepoint(std::string& value) {
     if (value.empty()) return;
@@ -139,7 +146,8 @@ InputAction pollInput() {
                 break;
             case SDL_TEXTINPUT:
                 if (textInputActive &&
-                    textInput.size() + std::strlen(event.text.text) <= 64) {
+                    textInput.size() + std::strlen(event.text.text) <=
+                        textInputMaxBytes) {
                     textInput += event.text.text;
                 }
                 break;
@@ -182,8 +190,9 @@ InputAction pollInput() {
     return action != InputAction::None ? action : readStick();
 }
 
-void beginTextInput() {
-    textInput.clear();
+void beginTextInput(std::size_t maxBytes) {
+    clearText();
+    textInputMaxBytes = maxBytes;
     textInputActive = true;
     SDL_StartTextInput();
 }
@@ -191,11 +200,17 @@ void beginTextInput() {
 void endTextInput() {
     if (textInputActive) SDL_StopTextInput();
     textInputActive = false;
-    textInput.clear();
+    clearText();
 }
 
 const std::string& textInputValue() {
     return textInput;
+}
+
+std::string takeTextInputValue() {
+    std::string value = textInput;
+    clearText();
+    return value;
 }
 
 void shutdownInput() {

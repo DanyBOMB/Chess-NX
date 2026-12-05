@@ -2,16 +2,20 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <sstream>
 #include <utility>
 
+#if !defined(CHESS_NX_SWITCH) && !defined(_WIN32)
+#include <sys/stat.h>
+#endif
+
 namespace lichess {
 namespace {
 
-constexpr const char* ApiRoot = "https://lichess.org";
 constexpr const char* UserAgent = "Chess NX/0.2.0 (Lichess Board API)";
 constexpr std::size_t MaxResponseBytes = 2 * 1024 * 1024;
 constexpr std::size_t MaxStreamLineBytes = 1024 * 1024;
@@ -20,6 +24,28 @@ std::uint64_t nowMilliseconds() {
     using namespace std::chrono;
     return static_cast<std::uint64_t>(
         duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+bool validPersonalToken(const std::string& token) {
+    return !token.empty() && token.size() <= 512 &&
+           std::all_of(token.begin(), token.end(), [](unsigned char ch) {
+               return ch > 0x20 && ch <= 0x7e;
+           });
+}
+
+void wipeString(std::string& value) {
+    std::fill(value.begin(), value.end(), '\0');
+    value.clear();
+}
+
+void wipeAndFreeHeaders(curl_slist*& headers) {
+    for (curl_slist* header = headers; header != nullptr; header = header->next) {
+        if (header->data != nullptr) {
+            std::fill(header->data, header->data + std::strlen(header->data), '\0');
+        }
+    }
+    curl_slist_free_all(headers);
+    headers = nullptr;
 }
 
 std::string percentEncode(const std::string& value) {
@@ -91,8 +117,11 @@ Challenge readChallenge(const JsonValue& value) {
 std::string errorMessage(const std::string& operation, long status,
                          CURLcode result) {
     if (status == 429) return "Lichess rate limit reached. Wait at least one minute.";
-    if (status == 401 || status == 403) {
+    if (status == 401) {
         return "Lichess authorization failed or expired. Log in again.";
+    }
+    if (status == 403) {
+        return "Lichess denied access. Check that the token has board:play permission.";
     }
     if (result != CURLE_OK) {
         return std::string("Lichess connection failed: ") +
@@ -106,6 +135,10 @@ std::string errorMessage(const std::string& operation, long status,
 }  // namespace
 
 struct LichessClient::Request {
+    ~Request() {
+        wipeString(authorizationToken);
+    }
+
     std::string method;
     std::string path;
     std::string body;
@@ -126,11 +159,14 @@ struct LichessClient::Transfer {
     std::string streamBody;
 };
 
-LichessClient::LichessClient(std::string tokenPath)
-    : tokenPath_(std::move(tokenPath)) {}
+LichessClient::LichessClient(std::string tokenPath, std::string apiRoot)
+    : tokenPath_(std::move(tokenPath)), apiRoot_(std::move(apiRoot)) {
+    while (apiRoot_.size() > 8 && apiRoot_.back() == '/') apiRoot_.pop_back();
+}
 
 LichessClient::~LichessClient() {
     shutdown();
+    wipeString(token_);
 }
 
 void LichessClient::shutdown() {
@@ -140,7 +176,7 @@ void LichessClient::shutdown() {
             curl_multi_remove_handle(multi_, transfer->easy);
         }
         if (transfer->easy != nullptr) curl_easy_cleanup(transfer->easy);
-        if (transfer->headers != nullptr) curl_slist_free_all(transfer->headers);
+        wipeAndFreeHeaders(transfer->headers);
     }
     transfers_.clear();
     if (multi_ != nullptr) {
@@ -168,27 +204,38 @@ bool LichessClient::initialize(std::string& error) {
     std::ifstream tokenFile(tokenPath_, std::ios::binary);
     if (tokenFile) {
         std::getline(tokenFile, token_);
-        if (token_.size() > 512 || token_.find_first_of("\r\n") != std::string::npos) {
-            token_.clear();
+        if (!validPersonalToken(token_)) {
+            wipeString(token_);
             clearTokenFile();
             emit({EventType::Error, "Stored Lichess token is invalid; log in again."});
+        } else if (tokenFile.bad()) {
+            wipeString(token_);
+            emit({EventType::Error, "Could not read the saved Lichess token."});
+        }
+    } else {
+        std::error_code fileError;
+        if (std::filesystem::exists(tokenPath_, fileError) && !fileError) {
+            emit({EventType::Error,
+                  "Could not read the saved Lichess token; check local storage."});
         }
     }
     if (!token_.empty()) {
+        tokenValidated_ = false;
         refreshAccount();
         emit({EventType::Status, "Connecting to Lichess..."});
     }
     return true;
 }
 
-bool LichessClient::exchangeAuthorizationCode(const std::string& code,
-                                              const std::string& verifier,
-                                              const std::string& redirectUri,
-                                              std::string& error) {
+bool LichessClient::connectWithPersonalToken(const std::string& candidate,
+                                             std::string& error) {
     if (!initialized_ && !initialize(error)) return false;
-    if (code.empty() || code.size() > 512 || verifier.size() < 43 ||
-        verifier.size() > 128 || redirectUri.empty()) {
-        error = "The Lichess authorization response is invalid.";
+    if (!validPersonalToken(candidate)) {
+        error = "Enter a valid Lichess personal API token.";
+        return false;
+    }
+    if (tokenValidationPending_) {
+        error = "Lichess token validation is already in progress.";
         return false;
     }
     if (nowMilliseconds() < rateLimitedUntilMs_) {
@@ -196,77 +243,46 @@ bool LichessClient::exchangeAuthorizationCode(const std::string& code,
         return false;
     }
 
-    const std::string body = formEncode({
-        {"grant_type", "authorization_code"},
-        {"code", code},
-        {"code_verifier", verifier},
-        {"redirect_uri", redirectUri},
-        {"client_id", OAuthClientId}
-    });
-    CURL* easy = curl_easy_init();
-    if (easy == nullptr) {
-        error = "Unable to create the Lichess token request.";
-        return false;
-    }
-    std::string response;
-    curl_slist* headers = nullptr;
-    headers = curl_slist_append(headers,
-                                "Content-Type: application/x-www-form-urlencoded");
-    curl_easy_setopt(easy, CURLOPT_URL, "https://lichess.org/api/token");
-    curl_easy_setopt(easy, CURLOPT_POST, 1L);
-    curl_easy_setopt(easy, CURLOPT_POSTFIELDS, body.c_str());
-    curl_easy_setopt(easy, CURLOPT_POSTFIELDSIZE,
-                     static_cast<long>(body.size()));
-    curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);
-    curl_easy_setopt(easy, CURLOPT_USERAGENT, UserAgent);
-    curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION,
-                     +[](char* data, std::size_t size, std::size_t count,
-                         void* context) -> std::size_t {
-                         const std::size_t bytes = size * count;
-                         auto* output = static_cast<std::string*>(context);
-                         if (bytes > MaxResponseBytes -
-                                         std::min(output->size(), MaxResponseBytes)) {
-                             return 0;
-                         }
-                         output->append(data, bytes);
-                         return bytes;
-                     });
-    curl_easy_setopt(easy, CURLOPT_WRITEDATA, &response);
-    curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, 15000L);
-    curl_easy_setopt(easy, CURLOPT_TIMEOUT_MS, 30000L);
-    curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
-    const CURLcode result = curl_easy_perform(easy);
-    long status = 0;
-    curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status);
-    curl_slist_free_all(headers);
-    curl_easy_cleanup(easy);
-
-    if (status == 429) setRateLimit();
-    if (result != CURLE_OK || status != 200) {
-        error = errorMessage("login", status, result);
-        return false;
-    }
-    JsonValue tokenResponse;
-    if (!parseJson(response, tokenResponse, error)) {
-        error = "Lichess returned an invalid token response.";
-        return false;
-    }
-    const std::string accessToken = stringProperty(tokenResponse, "access_token");
-    if (accessToken.empty() || accessToken.size() > 512) {
-        error = "Lichess did not return a valid access token.";
-        return false;
-    }
-    if (!saveToken(accessToken, error)) return false;
-
-    token_ = accessToken;
+    auto request = std::make_unique<Request>();
+    request->method = "GET";
+    request->path = "/api/account";
+    request->operation = "token-validation";
+    request->authorizationToken = candidate;
+    queuedRequests_.push_front(std::move(request));
+    tokenValidationPending_ = true;
     username_.clear();
-    refreshAccount();
-    emit({EventType::Status, "Lichess account connected."});
+    tokenValidated_ = false;
+    emit({EventType::Status, "Validating Lichess personal API token..."});
     return true;
 }
 
+void LichessClient::cancelTokenValidation() {
+    if (!tokenValidationPending_) return;
+    for (auto iterator = queuedRequests_.begin();
+         iterator != queuedRequests_.end();) {
+        if ((*iterator)->operation != "token-validation") {
+            ++iterator;
+            continue;
+        }
+        iterator = queuedRequests_.erase(iterator);
+    }
+    for (auto iterator = transfers_.begin(); iterator != transfers_.end();) {
+        Transfer& transfer = **iterator;
+        if (transfer.isStream || transfer.request == nullptr ||
+            transfer.request->operation != "token-validation") {
+            ++iterator;
+            continue;
+        }
+        curl_multi_remove_handle(multi_, transfer.easy);
+        curl_easy_cleanup(transfer.easy);
+        wipeAndFreeHeaders(transfer.headers);
+        iterator = transfers_.erase(iterator);
+    }
+    tokenValidationPending_ = false;
+    emit({EventType::Status, "Lichess token validation cancelled."});
+}
+
 void LichessClient::logout() {
-    const std::string oldToken = token_;
     clearStreams();
     queuedRequests_.clear();
     for (auto iterator = transfers_.begin(); iterator != transfers_.end();) {
@@ -274,29 +290,31 @@ void LichessClient::logout() {
         if (!transfer.isStream) {
             curl_multi_remove_handle(multi_, transfer.easy);
             curl_easy_cleanup(transfer.easy);
-            if (transfer.headers != nullptr) {
-                curl_slist_free_all(transfer.headers);
-            }
+            wipeAndFreeHeaders(transfer.headers);
             iterator = transfers_.erase(iterator);
         } else {
             ++iterator;
         }
     }
-    if (!oldToken.empty()) enqueueRequest("DELETE", "/api/token", {}, "logout");
-    token_.clear();
+    if (!token_.empty()) enqueueRequest("DELETE", "/api/token", {}, "logout");
+    wipeString(token_);
+    tokenValidated_ = false;
+    tokenValidationPending_ = false;
     username_.clear();
     incomingChallenges_.clear();
     activeGameId_.clear();
     searching_ = false;
     correspondenceSearch_ = false;
-    clearTokenFile();
-    emit({EventType::Status, "Logged out of Lichess."});
+    const bool removed = clearTokenFile();
+    emit({removed ? EventType::Status : EventType::Error,
+          removed ? "Logged out of Lichess."
+                  : "Disconnected, but the saved token file could not be removed."});
 }
 
 void LichessClient::update() {
     if (!initialized_ || multi_ == nullptr) return;
     const std::uint64_t now = nowMilliseconds();
-    if (!token_.empty()) {
+    if (tokenValidated_ && !token_.empty()) {
         if (!eventStreamActive_ && now >= eventRetryAtMs_) {
             startStream(StreamKind::UserEvents, "/api/stream/event");
         }
@@ -327,9 +345,7 @@ void LichessClient::update() {
             processFinishedTransfer(**iterator, message->data.result);
             curl_multi_remove_handle(multi_, (*iterator)->easy);
             curl_easy_cleanup((*iterator)->easy);
-            if ((*iterator)->headers != nullptr) {
-                curl_slist_free_all((*iterator)->headers);
-            }
+            wipeAndFreeHeaders((*iterator)->headers);
             transfers_.erase(iterator);
             break;
         }
@@ -345,7 +361,11 @@ void LichessClient::update() {
 }
 
 bool LichessClient::authenticated() const {
-    return !token_.empty();
+    return tokenValidated_ && !token_.empty();
+}
+
+bool LichessClient::tokenValidationPending() const {
+    return tokenValidationPending_;
 }
 
 bool LichessClient::searching() const {
@@ -500,7 +520,8 @@ void LichessClient::enqueueRequest(const std::string& method,
                                   const std::string& path,
                                   const std::string& body,
                                   const std::string& operation) {
-    if (token_.empty() && operation != "logout") {
+    if (token_.empty() &&
+        operation != "logout" && operation != "account") {
         emit({EventType::Error, "Log in to Lichess before using online play."});
         return;
     }
@@ -533,11 +554,12 @@ void LichessClient::startQueuedRequest() {
         emit({EventType::Error, "Unable to create a Lichess request."});
         return;
     }
-    const std::string url = std::string(ApiRoot) + transfer->request->path;
-    const std::string authorization =
+    const std::string url = apiRoot_ + transfer->request->path;
+    std::string authorization =
         "Authorization: Bearer " + transfer->request->authorizationToken;
     curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, authorization.c_str());
+    wipeString(authorization);
     if (!transfer->request->body.empty()) {
         headers = curl_slist_append(
             headers, "Content-Type: application/x-www-form-urlencoded");
@@ -562,7 +584,7 @@ void LichessClient::startQueuedRequest() {
     const CURLMcode result = curl_multi_add_handle(multi_, transfer->easy);
     transfer->headers = headers;
     if (result != CURLM_OK) {
-        curl_slist_free_all(transfer->headers);
+        wipeAndFreeHeaders(transfer->headers);
         curl_easy_cleanup(transfer->easy);
         if (transfer->request->operation == "seek-correspondence") {
             searching_ = false;
@@ -592,11 +614,12 @@ void LichessClient::startStream(StreamKind kind, const std::string& path,
         emit({EventType::Error, "Unable to start a Lichess stream."});
         return;
     }
-    const std::string url = std::string(ApiRoot) + path;
-    const std::string authorization = "Authorization: Bearer " + token_;
+    const std::string url = apiRoot_ + path;
+    std::string authorization = "Authorization: Bearer " + token_;
     transfer->headers = nullptr;
     transfer->headers = curl_slist_append(transfer->headers,
                                           authorization.c_str());
+    wipeString(authorization);
     transfer->headers = curl_slist_append(transfer->headers,
                                           "Accept: application/x-ndjson");
     curl_easy_setopt(transfer->easy, CURLOPT_URL, url.c_str());
@@ -621,7 +644,7 @@ void LichessClient::startStream(StreamKind kind, const std::string& path,
     }
     const CURLMcode result = curl_multi_add_handle(multi_, transfer->easy);
     if (result != CURLM_OK) {
-        curl_slist_free_all(transfer->headers);
+        wipeAndFreeHeaders(transfer->headers);
         curl_easy_cleanup(transfer->easy);
         if (kind == StreamKind::Seek) searching_ = false;
         emit({EventType::Error, "Unable to connect to the Lichess stream."});
@@ -643,7 +666,7 @@ void LichessClient::stopStream(StreamKind kind) {
         transfer.cancelled = true;
         curl_multi_remove_handle(multi_, transfer.easy);
         curl_easy_cleanup(transfer.easy);
-        if (transfer.headers != nullptr) curl_slist_free_all(transfer.headers);
+        wipeAndFreeHeaders(transfer.headers);
         iterator = transfers_.erase(iterator);
     }
     if (kind == StreamKind::UserEvents) eventStreamActive_ = false;
@@ -766,37 +789,97 @@ void LichessClient::applyEvent(const JsonValue& value, const std::string& raw,
 void LichessClient::processResponse(const Request& request, long status) {
     if (status == 429) {
         setRateLimit();
+        if (request.operation == "token-validation") {
+            tokenValidationPending_ = false;
+            emit({EventType::Error,
+                  "Lichess rate limit reached. Wait at least one minute.",
+                  {}, {}, {}, static_cast<int>(status)});
+            return;
+        }
         if (request.operation == "seek-correspondence") searching_ = false;
         emit({EventType::Error, errorMessage(request.operation, status, CURLE_OK),
               {}, {}, {}, static_cast<int>(status)});
         return;
     }
+    if (request.operation == "token-validation" &&
+        (status == 401 || status == 403)) {
+        tokenValidationPending_ = false;
+        emit({EventType::Error,
+              status == 401
+                  ? "Invalid or expired Lichess personal API token."
+                  : "Token rejected or missing required Lichess permissions.",
+              {}, {}, {}, static_cast<int>(status)});
+        return;
+    }
+    if (request.operation == "account" &&
+        (status == 401 || status == 403)) {
+        wipeString(token_);
+        tokenValidated_ = false;
+        username_.clear();
+        clearTokenFile();
+        emit({EventType::Error,
+              status == 401
+                  ? "Saved Lichess token is invalid or expired; connect again."
+                  : "Saved token lacks account access; connect again.",
+              {}, {}, {}, static_cast<int>(status)});
+        return;
+    }
     if (status == 401 || status == 403) {
         if (request.operation == "seek-correspondence") searching_ = false;
+        if (request.operation == "token-validation") {
+            tokenValidationPending_ = false;
+        }
         emit({EventType::Error, errorMessage(request.operation, status, CURLE_OK),
               {}, {}, {}, static_cast<int>(status)});
         return;
     }
     if (status < 200 || status >= 300) {
         if (request.operation == "seek-correspondence") searching_ = false;
+        if (request.operation == "token-validation") {
+            tokenValidationPending_ = false;
+        }
         emit({EventType::Error, errorMessage(request.operation, status, CURLE_OK),
               {}, {}, {}, static_cast<int>(status)});
         return;
     }
 
-    if (request.operation == "account") {
+    if (request.operation == "account" ||
+        request.operation == "token-validation") {
         JsonValue account;
         std::string error;
         if (!parseJson(request.body, account, error)) {
+            if (request.operation == "token-validation") {
+                tokenValidationPending_ = false;
+            }
             emit({EventType::Error, "Lichess returned an invalid account response."});
             return;
         }
-        username_ = stringProperty(account, "username");
-        if (username_.empty()) username_ = stringProperty(account, "id");
-        if (username_.empty()) {
+        const std::string username = stringProperty(account, "username").empty()
+            ? stringProperty(account, "id")
+            : stringProperty(account, "username");
+        if (username.empty()) {
+            if (request.operation == "token-validation") {
+                tokenValidationPending_ = false;
+            } else {
+                wipeString(token_);
+                tokenValidated_ = false;
+                clearTokenFile();
+            }
+            username_.clear();
             emit({EventType::Error, "Lichess account response did not include a username."});
             return;
         }
+        if (request.operation == "token-validation") {
+            if (!saveToken(request.authorizationToken, error)) {
+                tokenValidationPending_ = false;
+                emit({EventType::Error, error});
+                return;
+            }
+            token_ = request.authorizationToken;
+            tokenValidationPending_ = false;
+        }
+        username_ = username;
+        tokenValidated_ = true;
         emit({EventType::Account, "Connected as " + username_, {}, username_,
               request.body});
     } else if (request.operation == "challenge-create") {
@@ -887,6 +970,13 @@ void LichessClient::processFinishedTransfer(Transfer& transfer,
         if (transfer.request->operation == "seek-correspondence") {
             searching_ = false;
         }
+        if (transfer.request->operation == "token-validation") {
+            tokenValidationPending_ = false;
+            emit({EventType::Error,
+                  std::string("Could not reach Lichess to validate the token: ") +
+                      curl_easy_strerror(result)});
+            return;
+        }
         emit({EventType::Error,
               errorMessage(transfer.request->operation, status, result),
               {}, {}, {}, static_cast<int>(status)});
@@ -923,12 +1013,21 @@ bool LichessClient::saveToken(const std::string& token,
         error = "Unable to save the Lichess login on this device.";
         return false;
     }
+#if !defined(CHESS_NX_SWITCH) && !defined(_WIN32)
+    if (::chmod(tokenPath_.c_str(), S_IRUSR | S_IWUSR) != 0) {
+        std::error_code removeError;
+        std::filesystem::remove(tokenPath_, removeError);
+        error = "Unable to restrict access to the saved Lichess token.";
+        return false;
+    }
+#endif
     return true;
 }
 
-void LichessClient::clearTokenFile() const {
+bool LichessClient::clearTokenFile() const {
     std::error_code error;
     std::filesystem::remove(tokenPath_, error);
+    return !error;
 }
 
 void LichessClient::clearStreams() {
@@ -942,7 +1041,7 @@ void LichessClient::clearStreams() {
         transfer.cancelled = true;
         curl_multi_remove_handle(multi_, transfer.easy);
         curl_easy_cleanup(transfer.easy);
-        if (transfer.headers != nullptr) curl_slist_free_all(transfer.headers);
+        wipeAndFreeHeaders(transfer.headers);
         iterator = transfers_.erase(iterator);
     }
     eventStreamActive_ = false;

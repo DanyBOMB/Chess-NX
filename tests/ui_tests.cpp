@@ -4,6 +4,7 @@
 #include "chess.hpp"
 #include "input.hpp"
 #include "match_history.hpp"
+#include "move_presentation.hpp"
 #include "piece_animation.hpp"
 #include "texture_packs.hpp"
 #include "ui.hpp"
@@ -60,8 +61,12 @@ void testGraphicalAssetsAndScreens() {
     ui.drawMenu(2);
     ui.drawMenu(3);
     ui.drawMenu(4, {}, "CoolSkins1");
-    ui.drawLichessMenu({"LOGIN WITH LICHESS", "BACK TO MAIN MENU"}, 0,
-                       {}, "OAUTH 2.0 PKCE");
+    ui.drawLichessMenu({"CONNECT TO LICHESS", "BACK TO MAIN MENU"}, 0,
+                       {}, "PERSONAL TOKEN LOGIN");
+    ui.drawLichessTokenLogin(false, false,
+                             "CREATE A TOKEN WITH BOARD:PLAY PERMISSION.");
+    ui.drawLichessTokenLogin(true, true, "VALIDATING TOKEN WITH LICHESS...");
+    ui.drawLichessTokenLogin(true, false, "CONNECTED TO LICHESS.");
     ui.drawLichessMenu({"NO INCOMING CHALLENGES", "BACK"}, 0,
                        "ChessNXUser", "Lichess Board API challenges");
     ui.drawDifficulty(0);
@@ -439,6 +444,52 @@ void testMoveAnimationAndDifficultyMoves() {
     }
 }
 
+void testMovePresentation() {
+    require(!shouldAnimateOnlineMove(false, false, 0, 1) &&
+                !shouldAnimateOnlineMove(true, true, 1, 2) &&
+                !shouldAnimateOnlineMove(true, false, 2, 2) &&
+                shouldAnimateOnlineMove(true, false, 2, 3),
+            "Online animations were not limited to new, synchronized game moves");
+
+    const chess::Position initial = chess::initialPosition();
+    std::vector<PieceAnimation> animations;
+    startMoveAnimation(initial, chess::Move{12, 28}, 123, animations);
+    require(animations.size() == 1 && animations[0].from == 12 &&
+                animations[0].to == 28 && animations[0].startedAt == 123 &&
+                moveAudioCue(initial, chess::Move{12, 28}) == AudioCue::Move,
+            "A normal move did not use the shared animation and sound mapping");
+
+    chess::Position capture = initial;
+    capture.squares[28] = {chess::PieceType::Pawn, chess::Color::Black};
+    require(moveAudioCue(capture, chess::Move{12, 28}) == AudioCue::Capture,
+            "A regular capture did not use the capture sound");
+
+    const chess::Position castle =
+        chess::positionFromFen("4k3/8/8/8/8/8/8/4K2R w K - 0 1");
+    const chess::Move castleMove{4, 6};
+    startMoveAnimation(castle, castleMove, 456, animations);
+    require(animations.size() == 2 && animations[0].from == 4 &&
+                animations[0].to == 6 && animations[1].from == 7 &&
+                animations[1].to == 5 &&
+                moveAudioCue(castle, castleMove) == AudioCue::Castle,
+            "Castling did not animate and sound both pieces");
+
+    const chess::Position promotion =
+        chess::positionFromFen("4k3/P7/8/8/8/8/8/4K3 w - - 0 1");
+    const chess::Move promotionMove{48, 56, chess::PieceType::Queen};
+    startMoveAnimation(promotion, promotionMove, 789, animations);
+    require(animations.size() == 1 &&
+                animations[0].piece.type == chess::PieceType::Queen &&
+                moveAudioCue(promotion, promotionMove) == AudioCue::Promotion,
+            "Promotion did not animate the promoted piece and use its sound");
+
+    const chess::Position enPassant =
+        chess::positionFromFen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1");
+    const chess::Move enPassantMove{36, 43};
+    require(moveAudioCue(enPassant, enPassantMove) == AudioCue::Capture,
+            "En passant did not use the capture sound");
+}
+
 void testWavPlayback() {
     AudioPlayer audio;
     std::string error;
@@ -463,6 +514,7 @@ int main(int, char**) {
         testTexturePackManager();
         testMatchHistory();
         testMoveAnimationAndDifficultyMoves();
+        testMovePresentation();
         testWavPlayback();
     } catch (const std::exception& error) {
         std::cerr << "Graphical UI test failed: " << error.what() << '\n';

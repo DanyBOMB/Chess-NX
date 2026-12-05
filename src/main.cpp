@@ -4,9 +4,9 @@
 #include "chess.hpp"
 #include "input.hpp"
 #include "lichess_client.hpp"
-#include "lichess_oauth.hpp"
 #include "lichess_json.hpp"
 #include "match_history.hpp"
+#include "move_presentation.hpp"
 #include "piece_animation.hpp"
 #include "texture_packs.hpp"
 #include "ui.hpp"
@@ -81,6 +81,8 @@ struct OnlineGameState {
     bool confirmResign = false;
     bool confirmLeave = false;
     bool finished = false;
+    bool finishedSoundPlayed = false;
+    bool stateInitialized = false;
     Uint32 clockUpdatedAt = 0;
 };
 
@@ -129,7 +131,9 @@ std::string uciMoveName(const chess::Move& move) {
 
 bool synchronizeOnlineGame(OnlineGameState& game,
                            const lichess::JsonValue& event,
-                           bool fullGame, std::string& error) {
+                           bool fullGame, std::string& error,
+                           AudioPlayer& audio,
+                           std::vector<PieceAnimation>& animations) {
     if (fullGame) {
         const std::string color = jsonString(event, "color");
         if (color == "white") game.playerColor = chess::Color::White;
@@ -179,6 +183,11 @@ bool synchronizeOnlineGame(OnlineGameState& game,
     int lastTo = -1;
     std::string lastName;
     std::size_t moveCount = 0;
+    const std::size_t previousMoveCount = game.moveCount;
+    const bool animateNewMove =
+        game.stateInitialized && !fullGame;
+    std::optional<chess::Position> animationPosition;
+    std::optional<chess::Move> animationMove;
     while (moves >> uci) {
         chess::Move requested;
         if (!parseUciMove(uci, requested)) {
@@ -191,6 +200,10 @@ bool synchronizeOnlineGame(OnlineGameState& game,
             error = "Lichess game moves could not be synchronized safely.";
             return false;
         }
+        if (animateNewMove && moveCount >= previousMoveCount) {
+            animationPosition = position;
+            animationMove = *found;
+        }
         chess::Undo undo;
         chess::makeMove(position, *found, undo);
         repetitions.push_back(chess::positionKey(position));
@@ -200,6 +213,20 @@ bool synchronizeOnlineGame(OnlineGameState& game,
         ++moveCount;
     }
 
+    if (animationPosition && animationMove &&
+        shouldAnimateOnlineMove(game.stateInitialized, fullGame,
+                                previousMoveCount, moveCount)) {
+        startMoveAnimation(*animationPosition, *animationMove,
+                           SDL_GetTicks(), animations);
+        const AudioCue cue = moveAudioCue(*animationPosition, *animationMove);
+        const chess::GameStatus status = chess::gameStatus(position, repetitions);
+        if (status.result != chess::Result::Ongoing) {
+            audio.play(AudioCue::GameEnd);
+            game.finishedSoundPlayed = true;
+        }
+        else if (status.inCheck) audio.play(AudioCue::Check);
+        else audio.play(cue);
+    }
     game.position = position;
     game.repetitionHistory = std::move(repetitions);
     game.lastMoveFrom = lastFrom;
@@ -223,6 +250,7 @@ bool synchronizeOnlineGame(OnlineGameState& game,
         game.choosingPromotion = false;
     }
     game.moveCount = moveCount;
+    game.stateInitialized = true;
     game.finished = !game.remoteStatus.empty() &&
                     game.remoteStatus != "started";
     return true;
@@ -275,6 +303,26 @@ bool promptSwitchUsername(std::string& username) {
     username = input;
     return true;
 }
+
+bool promptSwitchPersonalToken(std::string& token) {
+    SwkbdConfig keyboard{};
+    if (R_FAILED(swkbdCreate(&keyboard, 0))) return false;
+    swkbdConfigMakePresetPassword(&keyboard);
+    swkbdConfigSetHeaderText(&keyboard, "Connect to Lichess");
+    swkbdConfigSetGuideText(
+        &keyboard, "Paste a personal token with board:play permission");
+    swkbdConfigSetStringLenMax(&keyboard, 512);
+    char input[513]{};
+    const Result result = swkbdShow(&keyboard, input, sizeof(input));
+    swkbdClose(&keyboard);
+    if (R_FAILED(result) || input[0] == '\0') {
+        std::fill(input, input + sizeof(input), '\0');
+        return false;
+    }
+    token.assign(input);
+    std::fill(input, input + sizeof(input), '\0');
+    return true;
+}
 #endif
 
 bool isCapture(const chess::Position& position, const chess::Move& move) {
@@ -304,28 +352,8 @@ void commitMove(chess::Position& position, const chess::Move& move,
                 int& lastMoveFrom, int& lastMoveTo, AudioPlayer& audio,
                 MatchHistory& matchHistory,
                 std::vector<PieceAnimation>& animations) {
-    const chess::Piece movingPiece = position.squares[move.from];
-    const bool capture = isCapture(position, move);
-    const bool castle = position.squares[move.from].type == chess::PieceType::King &&
-                        std::abs(move.to - move.from) == 2;
-    AudioCue cue = AudioCue::Move;
-    if (move.promotion != chess::PieceType::Empty) cue = AudioCue::Promotion;
-    else if (castle) cue = AudioCue::Castle;
-    else if (capture) cue = AudioCue::Capture;
-
-    const Uint32 animationStart = SDL_GetTicks();
-    animations.clear();
-    chess::Piece animatedPiece = movingPiece;
-    if (move.promotion != chess::PieceType::Empty) {
-        animatedPiece.type = move.promotion;
-    }
-    animations.push_back({animatedPiece, move.from, move.to, animationStart, 180});
-    if (castle) {
-        const int rookFrom = move.to > move.from ? move.from + 3 : move.from - 4;
-        const int rookTo = move.to > move.from ? move.from + 1 : move.from - 1;
-        animations.push_back({position.squares[rookFrom], rookFrom, rookTo,
-                              animationStart, 180});
-    }
+    const chess::Position before = position;
+    startMoveAnimation(position, move, SDL_GetTicks(), animations);
 
     chess::Undo undo;
     chess::makeMove(position, move, undo);
@@ -338,7 +366,7 @@ void commitMove(chess::Position& position, const chess::Move& move,
     const chess::GameStatus status = chess::gameStatus(position, history);
     if (status.result != chess::Result::Ongoing) audio.play(AudioCue::GameEnd);
     else if (status.inCheck) audio.play(AudioCue::Check);
-    else audio.play(cue);
+    else audio.play(moveAudioCue(before, move));
 }
 
 bool playOffline(ChessUI& ui, AudioPlayer& audio, BotDifficulty difficulty) {
@@ -589,6 +617,9 @@ int main(int, char**) {
 
     lichess::LichessClient lichessClient(lichessTokenFile);
     std::string lichessNotice;
+    std::string tokenLoginNotice;
+    std::string switchTokenInput;
+    bool desktopTokenInputActive = false;
 #ifdef CHESS_NX_SWITCH
     if (!switchNetworkingReady) {
         lichessNotice = "SWITCH NETWORK INITIALIZATION FAILED.";
@@ -611,11 +642,27 @@ int main(int, char**) {
     std::string challengeUsername;
     bool challengeTextActive = false;
     OnlineGameState onlineGame;
+    std::vector<PieceAnimation> onlineAnimations;
     AppState appState;
     while (running) {
         const Uint32 frameStartedAt = SDL_GetTicks();
         lichessClient.update();
         for (const lichess::Event& event : lichessClient.takeEvents()) {
+            if (event.type == lichess::EventType::Account) {
+                if (lichessPage == 4) {
+                    if (desktopTokenInputActive) endTextInput();
+                    desktopTokenInputActive = false;
+                    std::fill(switchTokenInput.begin(), switchTokenInput.end(), '\0');
+                    switchTokenInput.clear();
+                    lichessPage = 0;
+                    selectedLichess = 0;
+                    lichessNotice = "CONNECTED TO LICHESS: " + event.username;
+                    tokenLoginNotice.clear();
+                }
+            } else if (event.type == lichess::EventType::Error &&
+                       lichessPage == 4) {
+                tokenLoginNotice = event.message;
+            }
             if (event.type == lichess::EventType::Account ||
                 event.type == lichess::EventType::Status ||
                 event.type == lichess::EventType::ChallengeChanged ||
@@ -629,6 +676,7 @@ int main(int, char**) {
             }
             if (event.type == lichess::EventType::GameStarted) {
                 onlineGame = OnlineGameState{};
+                onlineAnimations.clear();
                 onlineGame.id = event.id;
                 onlineGame.player = lichessClient.username();
                 onlineGame.clockUpdatedAt = SDL_GetTicks();
@@ -658,6 +706,10 @@ int main(int, char**) {
                     if (lichess::parseJson(event.json, gameEvent, parseError)) {
                         const std::string type = jsonString(gameEvent, "type");
                         if (type == "gameFinish") {
+                            if (!onlineGame.finishedSoundPlayed) {
+                                audio.play(AudioCue::GameEnd);
+                                onlineGame.finishedSoundPlayed = true;
+                            }
                             onlineGame.finished = true;
                             const lichess::JsonValue* game =
                                 gameEvent.find("game");
@@ -695,11 +747,13 @@ int main(int, char**) {
                             }
                             onlineGame.pendingMove = false;
                         } else {
+                            const bool fullGame =
+                                event.type == lichess::EventType::GameFull;
+                            if (fullGame) onlineAnimations.clear();
                             std::string syncError;
                             if (!synchronizeOnlineGame(
-                                    onlineGame, gameEvent,
-                                    event.type == lichess::EventType::GameFull,
-                                    syncError)) {
+                                    onlineGame, gameEvent, fullGame, syncError,
+                                    audio, onlineAnimations)) {
                                 lichessNotice = syncError;
                             }
                         }
@@ -716,6 +770,14 @@ int main(int, char**) {
                 lichessNotice = event.message;
             }
         }
+        const Uint32 animationNow = SDL_GetTicks();
+        onlineAnimations.erase(
+            std::remove_if(onlineAnimations.begin(), onlineAnimations.end(),
+                           [animationNow](const PieceAnimation& animation) {
+                               return easedAnimationProgress(
+                                          animationNow, animation) >= 1.0F;
+                           }),
+            onlineAnimations.end());
         switch (appState.screen()) {
         case AppScreen::MainMenu: {
             ui.drawMenu(selectedMenuItem, notice, texturePacks.activePack());
@@ -883,6 +945,74 @@ int main(int, char**) {
             break;
         }
         case AppScreen::LichessMenu: {
+            if (lichessPage == 4) {
+                const bool tokenEntered =
+                    desktopTokenInputActive
+                        ? !textInputValue().empty()
+                        : !switchTokenInput.empty();
+                ui.drawLichessTokenLogin(
+                    tokenEntered, lichessClient.tokenValidationPending(),
+                    tokenLoginNotice.empty()
+                        ? (lichessClient.tokenValidationPending()
+                               ? "VALIDATING TOKEN WITH LICHESS..."
+                               : "CREATE A TOKEN WITH BOARD:PLAY PERMISSION.")
+                        : tokenLoginNotice);
+                const InputAction loginAction = pollInput();
+                if (loginAction == InputAction::Quit) {
+                    if (lichessClient.tokenValidationPending()) {
+                        lichessClient.cancelTokenValidation();
+                    }
+                    if (desktopTokenInputActive) endTextInput();
+                    desktopTokenInputActive = false;
+                    std::fill(switchTokenInput.begin(), switchTokenInput.end(), '\0');
+                    switchTokenInput.clear();
+                    lichessPage = 0;
+                    running = false;
+                } else if (loginAction == InputAction::Cancel) {
+                    if (lichessClient.tokenValidationPending()) {
+                        lichessClient.cancelTokenValidation();
+                    }
+                    if (desktopTokenInputActive) endTextInput();
+                    desktopTokenInputActive = false;
+                    std::fill(switchTokenInput.begin(), switchTokenInput.end(), '\0');
+                    switchTokenInput.clear();
+                    lichessPage = 0;
+                    selectedLichess = 0;
+                } else if (loginAction == InputAction::Confirm &&
+                           !lichessClient.tokenValidationPending()) {
+                    std::string candidate;
+#ifdef CHESS_NX_SWITCH
+                    if (switchTokenInput.empty()) {
+                        if (!promptSwitchPersonalToken(switchTokenInput)) {
+                            tokenLoginNotice = "TOKEN ENTRY CANCELLED.";
+                        } else {
+                            tokenLoginNotice.clear();
+                        }
+                    } else {
+                        candidate.swap(switchTokenInput);
+                    }
+#else
+                    candidate = takeTextInputValue();
+#endif
+                    if (!candidate.empty()) {
+                        std::string loginError;
+                        if (!lichessClient.connectWithPersonalToken(
+                                candidate, loginError)) {
+                            tokenLoginNotice = loginError;
+                        } else {
+                            tokenLoginNotice = "VALIDATING TOKEN WITH LICHESS...";
+                        }
+                        std::fill(candidate.begin(), candidate.end(), '\0');
+                        candidate.clear();
+                    } else if (desktopTokenInputActive &&
+                               textInputValue().empty() &&
+                               tokenLoginNotice.empty()) {
+                        tokenLoginNotice = "ENTER OR PASTE YOUR TOKEN FIRST.";
+                    }
+                }
+                break;
+            }
+
             std::vector<std::string> options;
             std::string detail;
             const bool connected = lichessClient.authenticated();
@@ -902,12 +1032,12 @@ int main(int, char**) {
                     if (activeOnlineGame) {
                         options.push_back("RETURN TO ACTIVE GAME");
                     }
-                    options.push_back("LOG OUT");
+                    options.push_back("DISCONNECT ACCOUNT");
                     options.push_back("BACK TO MAIN MENU");
                     detail = "BOARD API PLAY ONLY. ENGINE ASSISTANCE IS NEVER USED ONLINE.";
                 } else {
-                    options = {"LOGIN WITH LICHESS", "BACK TO MAIN MENU"};
-                    detail = "SIGN IN WITH OAUTH 2.0 PKCE AND BOARD:PLAY PERMISSION.";
+                    options = {"CONNECT TO LICHESS", "BACK TO MAIN MENU"};
+                    detail = "PERSONAL TOKEN LOGIN. ENABLE BOARD:PLAY PERMISSION.";
                 }
             } else if (lichessPage == 1) {
                 options = {"RAPID  10+0", "CLASSICAL  30+0",
@@ -1014,21 +1144,21 @@ int main(int, char**) {
             } else if (action == InputAction::Confirm) {
                 if (lichessPage == 0) {
                     if (!connected && selectedLichess == 0) {
-                        std::string code;
-                        std::string verifier;
-                        std::string redirectUri;
-                        std::string loginError;
-                        if (lichess::authorizeWithLichess(
-                                code, verifier, redirectUri, loginError)) {
-                            if (lichessClient.exchangeAuthorizationCode(
-                                    code, verifier, redirectUri, loginError)) {
-                                lichessNotice = "LICHESS ACCOUNT CONNECTED.";
-                            } else {
-                                lichessNotice = loginError;
-                            }
+#ifdef CHESS_NX_SWITCH
+                        if (promptSwitchPersonalToken(switchTokenInput)) {
+                            lichessPage = 4;
+                            selectedLichess = 0;
+                            tokenLoginNotice.clear();
                         } else {
-                            lichessNotice = loginError;
+                            lichessNotice = "TOKEN ENTRY CANCELLED.";
                         }
+#else
+                        lichessPage = 4;
+                        selectedLichess = 0;
+                        tokenLoginNotice.clear();
+                        desktopTokenInputActive = true;
+                        beginTextInput(512);
+#endif
                     } else if (!connected || selectedLichess == backIndex) {
                         appState.returnToMenu();
                         lichessNotice.clear();
@@ -1164,7 +1294,7 @@ int main(int, char**) {
                         onlineGame.selected, onlineGame.selectedMoves, status,
                         onlineGame.lastMove, onlineGame.lastMoveFrom,
                         onlineGame.lastMoveTo, onlineGame.choosingPromotion,
-                        onlineGame.promotionChoice, false, {},
+                        onlineGame.promotionChoice, false, onlineAnimations,
                         historyLabel, BotDifficulty::Medium, view);
             const InputAction action = pollInput();
             if (action == InputAction::Quit) {

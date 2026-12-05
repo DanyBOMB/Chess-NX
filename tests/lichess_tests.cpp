@@ -1,6 +1,5 @@
 #include "lichess_client.hpp"
 #include "lichess_json.hpp"
-#include "lichess_oauth.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -70,14 +69,6 @@ void testJsonValidation() {
             "JSON responses larger than the parser limit must be rejected");
 }
 
-void testPkceChallenge() {
-    const std::string verifier =
-        "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-    require(lichess::pkceCodeChallenge(verifier) ==
-                "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
-            "PKCE S256 challenge does not match the RFC 7636 test vector");
-}
-
 void testUnauthenticatedMatchmaking() {
     const auto unique = std::chrono::steady_clock::now()
                             .time_since_epoch().count();
@@ -103,7 +94,6 @@ int main() {
     try {
         testStreamMessages();
         testJsonValidation();
-        testPkceChallenge();
         testUnauthenticatedMatchmaking();
         std::cout << "Lichess protocol parsing tests passed\n";
     } catch (const std::exception& exception) {

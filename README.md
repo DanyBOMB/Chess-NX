@@ -86,6 +86,7 @@ include your token in screenshots, logs, or support reports. **Disconnect
 Account** revokes the token through Lichess and removes the local file. No
 physical Switch or real Lichess account was available for end-to-end testing;
 mocked token validation and local builds/tests do not replace that check.
+ChessNX is not responsible for any account fraud related to the token or in any other context.
 
 ## Custom texture packs
 

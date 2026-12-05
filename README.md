@@ -18,7 +18,7 @@ Chess.com remain disabled placeholders. During a match, the supplied board,
 piece textures, and Chess NX logo are used. Legal destinations,
 captures, the selected square, the last move, and check are highlighted.
 Promotion offers queen, rook, bishop, and knight choices. The interface shows
-whose turn it is and game-ending states; it does not implement a clock.
+whose turn it is and game-ending states.
 Pieces slide between squares after moves. L/R history review restores complete
 position snapshots without changing the live game and pauses play until the
 latest position is selected again.

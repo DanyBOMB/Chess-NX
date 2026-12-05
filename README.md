@@ -83,9 +83,7 @@ session: `sdmc:/switch/ChessNX/lichess_token.txt` on Switch, or in the desktop
 SDL preferences directory. The Switch SD-card filesystem does not provide
 application-level encryption; protect the SD card and do not share it. Never
 include your token in screenshots, logs, or support reports. **Disconnect
-Account** revokes the token through Lichess and removes the local file. No
-physical Switch or real Lichess account was available for end-to-end testing;
-mocked token validation and local builds/tests do not replace that check.
+Account** revokes the token through Lichess and removes the local file. 
 ChessNX is not responsible for any account fraud related to the token or in any other context.
 
 ## Custom texture packs

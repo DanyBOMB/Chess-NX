@@ -10,24 +10,6 @@ Lichess. Nintendo Switch, Chess.com, and Lichess are trademarks of their
 respective owners.
 
 
-## Nintendo Switch
-
-With devkitPro, libnx, SDL2 ports, and switch-curl installed, configure and
-build from an MSYS2 shell:
-
-```sh
-pacman -S switch-sdl2 switch-sdl2_image switch-curl switch-pkg-config
-cmake -S . -B build-switch \
-  -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake"
-cmake --build build-switch
-```
-
-The resulting `build-switch/chess-nx.nro` bundles the game assets in RomFS.
-`assets/icon.jpg` is a 256 x 256 Sphaira-compatible copy of the supplied
-`assets/icon.png`; the original PNG is preserved. The JPEG is embedded in the
-NRO application-icon section, separately from the in-game Chess NX logo.
-Use the D-pad or left stick to move, A to select, B to cancel or return to the
-main menu, L/R to review the previous/next match position, and Plus to quit.
 
 ## Gameplay and assets
 

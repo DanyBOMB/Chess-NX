@@ -26,8 +26,7 @@ latest position is selected again.
 Move, capture, castling, check, promotion, game-start, game-end, and
 notification effects play only when their WAV is present in the active custom
 texture pack. Without an active pack, or when a pack sound is missing or
-invalid, that cue is silent. Built-in audio files remain in the project but
-are not loaded or played.
+invalid, that cue is silent.
 
 The engine and bot implement legal move generation, check, checkmate, stalemate,
 castling, en passant, promotion, insufficient material, the 50-move rule, and

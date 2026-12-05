@@ -30,8 +30,7 @@ invalid, that cue is silent.
 
 The engine and bot implement legal move generation, check, checkmate, stalemate,
 castling, en passant, promotion, insufficient material, the 50-move rule, and
-threefold repetition. The desktop tests include perft and targeted rules
-regressions, along with graphical asset, input, and audio smoke tests.
+threefold repetition.
 
 ## Lichess online play
 

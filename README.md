@@ -9,29 +9,6 @@ with, endorsed by, sponsored by, or associated with Nintendo, Chess.com, or
 Lichess. Nintendo Switch, Chess.com, and Lichess are trademarks of their
 respective owners.
 
-## Desktop
-
-In an MSYS2 UCRT64 shell, install CMake, Make, SDL2, SDL2_image, and libcurl
-if needed:
-
-```sh
-pacman -S mingw-w64-ucrt-x86_64-gcc cmake make pkgconf \
-  mingw-w64-ucrt-x86_64-sdl2-compat mingw-w64-ucrt-x86_64-sdl2-image \
-  mingw-w64-ucrt-x86_64-curl
-```
-
-Configure, build, and run the regression and graphical smoke tests:
-
-```sh
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure
-./build/chess-nx
-```
-
-Use the arrow keys or WASD to navigate, Enter or Space to select, Escape or B
-to cancel/go back, and Q to quit. Choose Easy, Medium, or Hard before a match;
-the bot searches progressively deeper at each difficulty.
 
 ## Nintendo Switch
 
